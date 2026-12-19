@@ -48,6 +48,7 @@ type sspiServer struct {
 	cred    secHandle
 	ctx     secHandle
 	started bool
+	closed  bool
 }
 
 // The SSPI structs above are hand-laid-out against secur32.dll; a field-order or
@@ -142,6 +143,10 @@ func (s *sspiServer) Accept(in []byte) ([]byte, string, bool, error) {
 }
 
 func (s *sspiServer) Close() error {
+	if s.closed {
+		return nil
+	}
+	s.closed = true
 	if s.started {
 		_, _, _ = procDeleteSecurityContext.Call(uintptr(unsafe.Pointer(&s.ctx)))
 	}
