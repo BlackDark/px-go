@@ -48,3 +48,78 @@ func TestMatchHostDomains(t *testing.T) {
 		t.Fatal("unexpected match")
 	}
 }
+
+func TestMatchIPv6AgainstIPv4RangesDoesNotPanic(t *testing.T) {
+	matcher, err := Parse("192.168.1.*,10.0.0.1-10.0.0.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matcher.MatchIP(netip.MustParseAddr("::1")) {
+		t.Fatal("expected ::1 not to match IPv4 ranges")
+	}
+	if matcher.MatchIP(netip.MustParseAddr("2001:db8::1")) {
+		t.Fatal("expected IPv6 not to match IPv4 ranges")
+	}
+	if matcher.MatchIP(netip.Addr{}) {
+		t.Fatal("expected invalid Addr not to match")
+	}
+}
+
+func TestParseHyphenatedHostnames(t *testing.T) {
+	matcher, err := Parse("my-app.corp.local,git-internal.example.com,10.0.0.1-10.0.0.5")
+	if err != nil {
+		t.Fatalf("Parse failed on hyphenated hostnames: %v", err)
+	}
+	if !matcher.MatchHost(context.Background(), "my-app.corp.local", nil) {
+		t.Fatal("expected exact hyphenated hostname match")
+	}
+	if !matcher.MatchHost(context.Background(), "api.my-app.corp.local", nil) {
+		t.Fatal("expected subdomain of hyphenated hostname to match")
+	}
+	if !matcher.MatchIP(netip.MustParseAddr("10.0.0.3")) {
+		t.Fatal("expected IP range to still match")
+	}
+	for _, invalid := range []string{"10.0.0.1-notanip", "10.0.0.9-10.0.0.1", "10.0.0.1-::1"} {
+		if _, err := Parse(invalid); err == nil {
+			t.Fatalf("expected error for invalid range %q", invalid)
+		}
+	}
+}
+
+func TestParseInvalidWildcardOctets(t *testing.T) {
+	for _, bad := range []string{"999.0.0.*", "-1.0.0.*", "192.168.256.*", "192.168.*"} {
+		if _, err := Parse(bad); err == nil {
+			t.Fatalf("expected error for invalid wildcard %q", bad)
+		}
+	}
+}
+
+func TestMatchHostSkipsDNSWithoutIPRules(t *testing.T) {
+	for _, rule := range []string{"", "example.com,corp.local"} {
+		matcher, err := Parse(rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		called := false
+		resolver := func(context.Context, string) ([]netip.Addr, error) {
+			called = true
+			return nil, nil
+		}
+		if matcher.MatchHost(context.Background(), "external.invalid", resolver) {
+			t.Fatalf("rule %q unexpectedly matched external.invalid", rule)
+		}
+		if called {
+			t.Fatalf("rule %q invoked DNS resolver despite having no IP rules", rule)
+		}
+	}
+}
+
+func TestLocalMatchesIPv6Loopback(t *testing.T) {
+	matcher, err := Parse("<local>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !matcher.MatchIP(netip.MustParseAddr("::1")) {
+		t.Fatal("expected <local> to match ::1")
+	}
+}
