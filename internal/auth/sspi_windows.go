@@ -4,7 +4,6 @@ package auth
 
 import (
 	"fmt"
-	"net"
 	"runtime"
 	"unsafe"
 
@@ -59,6 +58,7 @@ type sspiClient struct {
 	ctx        secHandle
 	targetName *uint16
 	started    bool
+	closed     bool
 }
 
 // secWinntAuthIdentity is 3 pointers followed by 4 uint32s. Its total size is
@@ -110,30 +110,32 @@ func newTokenClient(pkg string, creds Credentials, targetHost string) (tokenClie
 		return nil, err
 	}
 	// Build SPN for the target proxy (e.g. "HTTP/proxy.example.com")
-	if targetHost != "" {
-		host := targetHost
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		spn := "HTTP/" + host
+	if spn := proxySPN(targetHost); spn != "" {
 		client.targetName, _ = windows.UTF16PtrFromString(spn)
 	}
 	var identity *secWinntAuthIdentity
 	var authBuf secWinntAuthIdentity
-	var userPtr, domainPtr, passPtr *uint16
+	var userUTF16, domainUTF16, passUTF16 []uint16
 	if creds.Username != "" {
 		user, domain, _ := parseUser(creds.Username)
 		if user != "" {
-			userPtr, _ = windows.UTF16PtrFromString(user)
-			passPtr, _ = windows.UTF16PtrFromString(creds.Password)
-			authBuf.user = userPtr
-			authBuf.userLength = uint32(len(user))
-			authBuf.password = passPtr
-			authBuf.passwordLength = uint32(len(creds.Password))
+			var err error
+			if userUTF16, err = windows.UTF16FromString(user); err != nil {
+				return nil, fmt.Errorf("invalid username: %w", err)
+			}
+			if passUTF16, err = windows.UTF16FromString(creds.Password); err != nil {
+				return nil, fmt.Errorf("invalid password: %w", err)
+			}
+			authBuf.user = &userUTF16[0]
+			authBuf.userLength = uint32(len(userUTF16) - 1)
+			authBuf.password = &passUTF16[0]
+			authBuf.passwordLength = uint32(len(passUTF16) - 1)
 			if domain != "" {
-				domainPtr, _ = windows.UTF16PtrFromString(domain)
-				authBuf.domain = domainPtr
-				authBuf.domainLength = uint32(len(domain))
+				if domainUTF16, err = windows.UTF16FromString(domain); err != nil {
+					return nil, fmt.Errorf("invalid domain: %w", err)
+				}
+				authBuf.domain = &domainUTF16[0]
+				authBuf.domainLength = uint32(len(domainUTF16) - 1)
 			}
 			authBuf.flags = 2
 			identity = &authBuf
@@ -151,6 +153,9 @@ func newTokenClient(pkg string, creds Credentials, targetHost string) (tokenClie
 		uintptr(unsafe.Pointer(&client.cred)),
 		uintptr(unsafe.Pointer(&expiry)),
 	)
+	runtime.KeepAlive(userUTF16)
+	runtime.KeepAlive(domainUTF16)
+	runtime.KeepAlive(passUTF16)
 	if uint32(ret) != secEOk {
 		return nil, fmt.Errorf("AcquireCredentialsHandleW failed: 0x%x", ret)
 	}
@@ -207,6 +212,10 @@ func (c *sspiClient) Next(in []byte) ([]byte, bool, error) {
 }
 
 func (c *sspiClient) Close() error {
+	if c.closed {
+		return nil
+	}
+	c.closed = true
 	if c.started {
 		_, _, _ = procDeleteSecurityContext.Call(uintptr(unsafe.Pointer(&c.ctx)))
 	}

@@ -24,12 +24,37 @@ func TestBasicSession(t *testing.T) {
 
 func TestDigestSession(t *testing.T) {
 	s := &DigestSession{Credentials: Credentials{Username: "user", Password: "pass"}}
-	header, done, err := s.Token(context.Background(), httptestReq(t), `realm="Px", nonce="abc", algorithm=MD5, qop="auth"`)
+	header, done, err := s.Token(context.Background(), httptestReq(t), `realm="Corp, Inc.", nonce="abc", algorithm=MD5, qop="auth-int, auth"`)
 	if err != nil || !done || !strings.HasPrefix(header, "Digest ") {
 		t.Fatalf("unexpected result header=%q done=%v err=%v", header, done, err)
 	}
-	if !strings.Contains(header, `username="user"`) {
-		t.Fatalf("missing username in %q", header)
+	params := ParseDigestParams(header)
+	if params["username"] != "user" {
+		t.Fatalf("unexpected username %q in %q", params["username"], header)
+	}
+	if params["realm"] != "Corp, Inc." {
+		t.Fatalf("comma inside quoted realm corrupted: got %q", params["realm"])
+	}
+	if params["qop"] != "auth" {
+		t.Fatalf("expected qop=auth, got %q", params["qop"])
+	}
+}
+
+func TestProxySPN(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"proxy.corp.local:8080", "HTTP/proxy.corp.local"},
+		{"http://proxy.corp.local:8080", "HTTP/proxy.corp.local"},
+		{"PROXY proxy.corp.local:3128", "HTTP/proxy.corp.local"},
+		{"proxy.corp.local", "HTTP/proxy.corp.local"},
+		{"[::1]:8080", "HTTP/::1"},
+		{"", ""},
+	} {
+		if got := proxySPN(tc.in); got != tc.want {
+			t.Fatalf("proxySPN(%q)=%q want %q", tc.in, got, tc.want)
+		}
 	}
 }
 
