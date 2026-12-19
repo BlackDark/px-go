@@ -9,6 +9,8 @@ For developers and AI agents on Windows, macOS, and Linux. Go port of [px](https
 [![Release](https://img.shields.io/github/v/release/BlackDark/px-go)](https://github.com/BlackDark/px-go/releases/latest)
 [![License](https://img.shields.io/github/license/BlackDark/px-go)](LICENSE)
 
+[Docs](docs/deployment.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
 </div>
 
 ## Why
@@ -90,19 +92,10 @@ Image: `ghcr.io/blackdark/px-go`. Compose and manifests: [Docker & Kubernetes](d
 | [Windows](docs/windows.md) | SSPI, WSL2, Task Scheduler, release binary names |
 | [Security](docs/security.md) | Open-proxy risk, credentials, TLS |
 
-## Development
+## More
 
-Requires [mise](https://mise.jdx.dev).
-
-```bash
-git clone https://github.com/BlackDark/px-go && cd px-go
-mise install
-mise run check
-```
-
-Proxy changes: `go test -v ./internal/proxy/ -run TestIntegration`.
-
-Contributor notes: [AGENTS.md](AGENTS.md).
+- [Contributing](CONTRIBUTING.md): dev setup, `mise run check`, and pull request guidelines. Issues and PRs are welcome.
+- [Security policy](SECURITY.md): private vulnerability reporting.
 
 ---
 
