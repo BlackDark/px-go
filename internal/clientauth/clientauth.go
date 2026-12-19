@@ -1,12 +1,14 @@
 package clientauth
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +72,9 @@ func (h *Handler) Authenticate(r *http.Request, state *State) (bool, http.Header
 	scheme, payload, _ := strings.Cut(value, " ")
 	scheme = strings.ToUpper(strings.TrimSpace(scheme))
 	payload = strings.TrimSpace(payload)
+	if !h.methodAllowed(scheme) {
+		return false, h.challenge(state, r.RemoteAddr), nil
+	}
 	switch scheme {
 	case "BASIC":
 		if h.verifyBasic(payload) {
@@ -126,12 +131,17 @@ func (h *Handler) challenge(state *State, remoteAddr string) http.Header {
 	return headers
 }
 
+func (h *Handler) methodAllowed(scheme string) bool {
+	return slices.Contains(h.methods, scheme)
+}
+
 func (h *Handler) CloseState(state *State) {
 	if state == nil {
 		return
 	}
 	if state.SSPIServer != nil {
 		_ = state.SSPIServer.Close()
+		state.SSPIServer = nil
 	}
 }
 
@@ -167,8 +177,13 @@ func expandMethods(raw string, noSSPI bool) []string {
 }
 
 func issueNonce(remoteAddr string) string {
-	sum := sha256.Sum256([]byte(time.Now().UTC().Format(time.RFC3339Nano) + ":" + remoteAddr + ":PxClient"))
-	return base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%d:%x", time.Now().Unix(), sum[:])))
+	var salt [16]byte
+	_, _ = rand.Read(salt[:])
+	now := time.Now().UTC()
+	h := sha256.New()
+	h.Write(salt[:])
+	_, _ = h.Write([]byte(now.Format(time.RFC3339Nano) + ":" + remoteAddr + ":PxClient"))
+	return base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%d:%x", now.Unix(), h.Sum(nil))))
 }
 
 func splitUser(username string) (domain, user string) {

@@ -1,6 +1,7 @@
 package clientauth
 
 import (
+	"crypto/subtle"
 	"strings"
 
 	"github.com/BlackDark/px-go/internal/config"
@@ -16,11 +17,11 @@ func (h *Handler) verifyBasic(raw string) bool {
 		return false
 	}
 	if h.username != "" {
-		return pass == h.password
+		return subtle.ConstantTimeCompare([]byte(pass), []byte(h.password)) == 1
 	}
 	secret, err := keyring.Get(config.ClientServiceName, user)
 	if err != nil {
 		return false
 	}
-	return pass == secret
+	return subtle.ConstantTimeCompare([]byte(pass), []byte(secret)) == 1
 }
