@@ -691,3 +691,199 @@ func TestIntegration_Shutdown(t *testing.T) {
 	}
 	env.Close()
 }
+
+// Regression test: roundTripProxy previously closed the upstream socket via
+// defer before returning resp.Body, truncating any response larger than the
+// bufio.Reader buffer (4KB).
+func TestIntegration_UpstreamLargeHTTPResponse(t *testing.T) {
+	payload := strings.Repeat("A", 128*1024)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, payload)
+	}))
+	defer upstream.Close()
+
+	cfg := config.Default()
+	cfg.Proxy.Port = 19120
+	cfg.Proxy.Listen = []string{"127.0.0.1"}
+	cfg.Proxy.Server = []string{strings.TrimPrefix(upstream.URL, "http://")}
+	cfg.Settings.SockTimeout = 5 * time.Second
+	srv, err := proxy.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startErr := make(chan error, 1)
+	go func() { startErr <- srv.Start(t.Context()) }()
+	waitForPort(t, 19120)
+	failOnBindError(t, startErr, 19120)
+
+	proxyURL, _ := url.Parse("http://127.0.0.1:19120")
+	client := &http.Client{
+		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
+		Timeout:   10 * time.Second,
+	}
+	resp, err := client.Get("http://example.invalid/large")
+	if err != nil {
+		t.Fatalf("GET large response via upstream failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read large response body failed: %v", err)
+	}
+	if len(got) != len(payload) {
+		t.Fatalf("truncated upstream response: got %d bytes, want %d", len(got), len(payload))
+	}
+}
+
+// Regression test: proxied HTTP requests to /health or /PxQuit on a remote
+// origin must be forwarded to the origin, not intercepted by px's local control
+// endpoints.
+func TestIntegration_ProxiedControlPathsNotHijacked(t *testing.T) {
+	env := newTestEnv(t, 19121, nil)
+	defer env.Close()
+
+	client := env.Client()
+	for _, path := range []string{"/health", "/PxQuit"} {
+		resp, err := client.Get(env.backend.URL + path)
+		if err != nil {
+			t.Fatalf("proxied GET %s failed: %v", path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if !strings.Contains(string(body), "path="+path) {
+			t.Fatalf("proxied %s was hijacked by px: got %q", path, string(body))
+		}
+	}
+
+	// Direct /health must still work and px must still be alive after proxied /PxQuit
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/health", env.pxPort))
+	if err != nil {
+		t.Fatalf("direct /health failed after proxied /PxQuit: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(body) != "ok" {
+		t.Fatalf("unexpected direct /health response: %d %q", resp.StatusCode, string(body))
+	}
+}
+
+// Regression test: stalling upstream proxies must honor the handshake timeout
+// rather than blocking forever and leaking semaphore slots.
+func TestIntegration_UpstreamStallHonorsTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				<-done
+			}(c)
+		}
+	}()
+
+	cfg := config.Default()
+	cfg.Proxy.Port = 19122
+	cfg.Proxy.Listen = []string{"127.0.0.1"}
+	cfg.Proxy.Server = []string{ln.Addr().String()}
+	cfg.Settings.SockTimeout = 200 * time.Millisecond
+	srv, err := proxy.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startErr := make(chan error, 1)
+	go func() { startErr <- srv.Start(t.Context()) }()
+	waitForPort(t, 19122)
+	failOnBindError(t, startErr, 19122)
+
+	proxyURL, _ := url.Parse("http://127.0.0.1:19122")
+	client := &http.Client{
+		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
+		Timeout:   5 * time.Second,
+	}
+	resp, err := client.Get("http://example.invalid/stall")
+	if err != nil {
+		t.Fatalf("expected 502 from px, got transport error: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 Bad Gateway on stalling upstream, got %d", resp.StatusCode)
+	}
+}
+
+// Regression test: with auth=NONE, CONNECT must preserve the client's
+// Proxy-Authorization header when forwarding to the upstream proxy.
+func TestIntegration_ConnectAuthNonePreservesProxyAuth(t *testing.T) {
+	var seenAuth string
+	var mu sync.Mutex
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		req, err := http.ReadRequest(bufio.NewReader(c))
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		seenAuth = req.Header.Get("Proxy-Authorization")
+		mu.Unlock()
+		_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
+	}()
+
+	cfg := config.Default()
+	cfg.Proxy.Port = 19123
+	cfg.Proxy.Listen = []string{"127.0.0.1"}
+	cfg.Proxy.Server = []string{ln.Addr().String()}
+	cfg.Proxy.Auth = "NONE"
+	cfg.Settings.SockTimeout = 5 * time.Second
+	srv, err := proxy.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startErr := make(chan error, 1)
+	go func() { startErr <- srv.Start(t.Context()) }()
+	waitForPort(t, 19123)
+	failOnBindError(t, startErr, 19123)
+
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:19123", 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	const wantAuth = "Basic dXNlcjpwYXNz"
+	_, err = io.WriteString(conn, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\nProxy-Authorization: "+wantAuth+"\r\n\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		t.Fatalf("read CONNECT response: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 Connection established, got %s", resp.Status)
+	}
+	mu.Lock()
+	gotAuth := seenAuth
+	mu.Unlock()
+	if gotAuth != wantAuth {
+		t.Fatalf("upstream CONNECT Proxy-Authorization=%q, want %q", gotAuth, wantAuth)
+	}
+}

@@ -9,13 +9,17 @@ import (
 
 const relayBufferSize = 32 * 1024
 
+type closeWriter interface {
+	CloseWrite() error
+}
+
 // closeWrite half-closes the write side so the peer can still deliver the
 // response after we stop reading. Plain Close would drop it. Silently no-ops
-// for conns that are not *net.TCPConn; both callers pass real TCP conns and the
-// idle deadline still bounds the wait.
+// for conns that do not implement CloseWrite; real TCP conns and bufferedConn
+// wrappers do, and the idle deadline still bounds the wait.
 func closeWrite(c net.Conn) {
-	if tc, ok := c.(*net.TCPConn); ok {
-		_ = tc.CloseWrite()
+	if cw, ok := c.(closeWriter); ok {
+		_ = cw.CloseWrite()
 	}
 }
 
