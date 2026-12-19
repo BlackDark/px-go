@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -197,24 +199,51 @@ func buildKrbClient(creds Credentials) (*krbclient.Client, error) {
 }
 
 type NegotiateSession struct {
-	creds    Credentials
-	kerberos *kerberos.Manager
-	sspi     tokenClient
-	usedSSPI bool
-	done     bool
+	creds      Credentials
+	kerberos   *kerberos.Manager
+	targetHost string
+	sspi       tokenClient
+	usedSSPI   bool
+	done       bool
+}
+
+func proxySPN(targetHost string) string {
+	host := strings.TrimSpace(targetHost)
+	if host == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(host, ' '); idx >= 0 {
+		prefix := strings.ToUpper(host[:idx])
+		if prefix == "PROXY" || prefix == "HTTP" || prefix == "HTTPS" || prefix == "SOCKS" || prefix == "SOCKS5" {
+			host = strings.TrimSpace(host[idx+1:])
+		}
+	}
+	if strings.Contains(host, "://") {
+		if parsed, err := url.Parse(host); err == nil && parsed.Hostname() != "" {
+			return "HTTP/" + parsed.Hostname()
+		}
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return ""
+	}
+	return "HTTP/" + host
 }
 
 func newNegotiateSession(creds Credentials, manager *kerberos.Manager, logger *slog.Logger, targetHost string) (Session, error) {
 	sspi, err := newTokenClient("Negotiate", creds, targetHost)
 	if err == nil {
-		return &NegotiateSession{creds: creds, kerberos: manager, sspi: sspi, usedSSPI: true}, nil
+		return &NegotiateSession{creds: creds, kerberos: manager, targetHost: targetHost, sspi: sspi, usedSSPI: true}, nil
 	}
 	// Expected off Windows; on Windows it is the reason SSPI silently fell back to
 	// Kerberos, so keep it visible under --verbose.
 	if logger != nil {
 		logger.Debug("SSPI unavailable, falling back to Kerberos", "error", err)
 	}
-	return &NegotiateSession{creds: creds, kerberos: manager}, nil
+	return &NegotiateSession{creds: creds, kerberos: manager, targetHost: targetHost}, nil
 }
 
 func (s *NegotiateSession) Scheme() string { return "NEGOTIATE" }
@@ -250,9 +279,14 @@ func (s *NegotiateSession) Token(ctx context.Context, req *http.Request, challen
 	if err != nil {
 		return "", false, err
 	}
+	defer krbClient.Destroy()
 	clone := req.Clone(ctx)
 	clone.Header = clone.Header.Clone()
-	if err := krbspnego.SetSPNEGOHeader(krbClient, clone, "HTTP/"+clone.URL.Hostname()); err != nil {
+	spn := proxySPN(s.targetHost)
+	if spn == "" && clone.URL != nil {
+		spn = "HTTP/" + clone.URL.Hostname()
+	}
+	if err := krbspnego.SetSPNEGOHeader(krbClient, clone, spn); err != nil {
 		return "", false, err
 	}
 	value := clone.Header.Get("Authorization")
@@ -261,5 +295,6 @@ func (s *NegotiateSession) Token(ctx context.Context, req *http.Request, challen
 	if !strings.HasPrefix(value, "Negotiate ") {
 		return "", false, errors.New("failed to create negotiate header")
 	}
+	s.done = true
 	return value, true, nil
 }
