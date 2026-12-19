@@ -9,7 +9,7 @@ min_version = "2024.1.0"
 [tasks.check]
 description = "Format, tidy, vet, lint, build, test, vulnerability scan"
 run = [
-    'test -z "$(gofmt -l .)"',
+    'files=$(gofmt -l .) && test -z "$files"',
     "go mod tidy -diff",
     "go vet ./...",
     "golangci-lint run ./...",
