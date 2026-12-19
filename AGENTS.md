@@ -16,7 +16,7 @@ CI time is a cost: after touching `.github/workflows/`, deps or the build, check
 
 ## Stack
 
-Follows https://github.com/BlackDark/agent-presets/blob/main/stack/core.md (Go branch: stdlib `net/http`, `mise` for toolchain and tools).
+Presets: https://github.com/BlackDark/agent-presets (aligned 2026-12-20; read `stack/core.md` or the relevant preset when choosing a new library/pattern or when asked to align with presets — bump the date after aligning; do not fetch during routine edits). Go branch: stdlib `net/http`, `mise` for toolchain and tools.
 
 Deviations:
 - Go toolchain and tools pinned in `.mise.toml`. The `go` directive in `go.mod` equals the mise pin (Renovate bumps both in one PR).
@@ -50,8 +50,12 @@ Same PR, only what the change touches:
 
 ## Code style
 
+- Reuse first: existing repo code → installed deps → stdlib → propose an established library → own code (ask first; record under Stack).
 - Data in, data out: pure functions; I/O, time and randomness at the edges.
 - Expected failures are `error` values; panic only for bugs.
+- Small units: split a file past ~400 lines, a function past ~60.
+- Comments only for constraints the code can't show (workaround, external limit, invariant) or machine-read directives; never restate what the code does.
+- Refactors keep behaviour and land in their own commit.
 - Auth sessions (SSPI especially) hold native handles: always `Session.Close()` via defer.
 - Zero-cost debug logs: `slog.Debug` calls must not allocate in hot paths.
 - PAC results: strip the `PROXY` prefix; treat `;` as separator.
@@ -66,6 +70,8 @@ Leave touched areas cleaner than found. Small fixes beside the change go in thei
 
 - Conventional Commits. One topic per PR.
 - Merge: rebase when commits are logically separate, squash otherwise.
+- GitHub PRs with CodeRabbit: wait until CodeRabbit finishes before merging. Let CodeRabbit resolve every review thread itself (fix valid comments or reply to clarify; it still responds while rate-limited). Once all its threads are resolved and CodeRabbit is rate-limited, you may dismiss its review and merge.
+- PR already merged → branch anew from `origin/main`, open a new PR.
 - Force-push: `--force-with-lease` on own branches only.
 
 ## Boundaries
@@ -77,7 +83,6 @@ Leave touched areas cleaner than found. Small fixes beside the change go in thei
 ## Gotchas
 
 - Windows headless build (`-H=windowsgui`) has no console: file logging is required (`log=1` or `log_file`).
-- release-please `bootstrap-sha` is `1a15202` (the commit `v0.4.1` points at; the tag object is not a commit). The next release includes later commits. Delete `bootstrap-sha` once that release is out.
 - Config keys for agent workloads (recommended):
 
 ```ini
