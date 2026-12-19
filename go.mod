@@ -9,7 +9,7 @@ require (
 	github.com/dop251/goja v0.0.0-20260926152631-39ec2650adc9
 	github.com/jcmturner/gokrb5/v8 v8.4.4
 	github.com/joho/godotenv v1.5.1
-	github.com/zalando/go-keyring v0.2.8
+	github.com/zalando/go-keyring v0.2.9
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
 	gopkg.in/ini.v1 v1.68.0
