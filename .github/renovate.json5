@@ -1,19 +1,17 @@
 // Based on BlackDark/agent-presets (templates/renovate.template.json5).
 // The shared rules live in BlackDark/renovate-base. Repo settings: "Allow auto-merge" on, and the `check`
-// status check required on main. The ruleset requires branches to be up to date, so rebase on behind-base-branch
-// or platform automerge stalls on PRs that fell behind main.
+// status check required on main (strict_required_status_checks_policy is off, so renovate-base rebases only on conflicts).
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: [
     "github>blackdark/renovate-base//default.json5", // path after // is required for .json5
     "github>blackdark/renovate-base//go.json5",
-    ":pinVersions", // exact versions in package.json; libraries: remove, ranges belong there
+    ":pinVersions",
   ],
 
   // Platform automerge (GitHub native) merges a PR as soon as `check` passes, also between weekly windows.
   updateNotScheduled: false,
   platformAutomerge: true,
-  rebaseWhen: "behind-base-branch",
 
   separateMultipleMajor: true,
 
@@ -28,6 +26,7 @@
     },
     {
       description: "Majors: one PR each, merged by hand",
+      groupName: null,
       matchUpdateTypes: ["major"],
       addLabels: ["major"],
       automerge: false,
