@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.3](https://github.com/BlackDark/px-go/compare/v0.4.2...v0.4.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/zalando/go-keyring to v0.2.9 ([#79](https://github.com/BlackDark/px-go/issues/79)) ([3473111](https://github.com/BlackDark/px-go/commit/3473111111bf2621c49fef34a275837a89f6460c))
+* **deps:** update module golang.org/x/term to v0.49.0 ([#73](https://github.com/BlackDark/px-go/issues/73)) ([3e1e6c5](https://github.com/BlackDark/px-go/commit/3e1e6c5e83249eb73827b56fa0b1ad85069b59f6))
+
 ## [0.4.2](https://github.com/BlackDark/px-go/compare/v0.4.1...v0.4.2) (2026-11-15)
 
 
