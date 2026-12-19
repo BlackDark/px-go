@@ -38,10 +38,11 @@ type Server struct {
 	sem             chan struct{}
 	locals          map[string]struct{}
 
-	servers  []*http.Server
-	connAuth sync.Map
-	stopOnce sync.Once
-	stopCh   chan struct{}
+	serversMu sync.Mutex
+	servers   []*http.Server
+	connAuth  sync.Map
+	stopOnce  sync.Once
+	stopCh    chan struct{}
 }
 
 func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
@@ -98,13 +99,19 @@ func (s *Server) Start(ctx context.Context) error {
 	if s.kerberos != nil {
 		s.kerberos.Start(ctx)
 	}
-	errCh := make(chan error, len(s.cfg.ListenAddresses()))
-	for _, addr := range s.cfg.ListenAddresses() {
+	addrs := s.cfg.ListenAddresses()
+	listeners := make([]net.Listener, 0, len(addrs))
+	servers := make([]*http.Server, 0, len(addrs))
+	for _, addr := range addrs {
 		listener, err := net.Listen("tcp", addr)
 		if err != nil {
+			for _, ln := range listeners {
+				_ = ln.Close()
+			}
 			return err
 		}
-		httpServer := &http.Server{
+		listeners = append(listeners, listener)
+		servers = append(servers, &http.Server{
 			Addr:              addr,
 			Handler:           s,
 			ReadHeaderTimeout: 30 * time.Second,
@@ -120,19 +127,26 @@ func (s *Server) Start(ctx context.Context) error {
 				}
 			},
 			ErrorLog: log.New(io.Discard, "", 0),
-		}
-		s.servers = append(s.servers, httpServer)
+		})
+	}
+	s.serversMu.Lock()
+	s.servers = append(s.servers, servers...)
+	s.serversMu.Unlock()
+
+	errCh := make(chan error, len(servers))
+	for i, httpServer := range servers {
 		go func(srv *http.Server, ln net.Listener) {
 			s.logger.Info("listening", "addr", ln.Addr().String())
 			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errCh <- err
 			}
-		}(httpServer, listener)
+		}(httpServer, listeners[i])
 	}
 	select {
 	case <-ctx.Done():
 		return s.Shutdown(context.Background())
 	case err := <-errCh:
+		_ = s.Shutdown(context.Background())
 		return err
 	case <-s.stopCh:
 		return nil
@@ -143,13 +157,22 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	var shutdownErr error
 	s.stopOnce.Do(func() {
 		close(s.stopCh)
+		s.serversMu.Lock()
+		servers := append([]*http.Server(nil), s.servers...)
+		s.serversMu.Unlock()
+
+		var errMu sync.Mutex
 		var wg sync.WaitGroup
-		for _, srv := range s.servers {
+		for _, srv := range servers {
 			wg.Add(1)
 			go func(server *http.Server) {
 				defer wg.Done()
-				if err := server.Shutdown(ctx); err != nil && shutdownErr == nil {
-					shutdownErr = err
+				if err := server.Shutdown(ctx); err != nil {
+					errMu.Lock()
+					if shutdownErr == nil {
+						shutdownErr = err
+					}
+					errMu.Unlock()
 				}
 			}(srv)
 		}
@@ -169,12 +192,8 @@ func (s *Server) stateFor(r *http.Request) *clientauth.State {
 	if conn == nil {
 		return &clientauth.State{}
 	}
-	if state, ok := s.connAuth.Load(conn); ok {
-		return state.(*clientauth.State)
-	}
-	state := &clientauth.State{}
-	s.connAuth.Store(conn, state)
-	return state
+	state, _ := s.connAuth.LoadOrStore(conn, &clientauth.State{})
+	return state.(*clientauth.State)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -182,14 +201,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	if r.URL.Path == "/health" {
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, "ok")
-		return
-	}
-	if r.URL.Path == "/PxQuit" {
-		s.handleQuit(w, r)
-		return
+	if r.Method != http.MethodConnect && !r.URL.IsAbs() {
+		if r.URL.Path == "/health" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "ok")
+			return
+		}
+		if r.URL.Path == "/PxQuit" {
+			s.handleQuit(w, r)
+			return
+		}
 	}
 	if s.clientAuth.Enabled() {
 		ok, headers, err := s.clientAuth.Authenticate(r, s.stateFor(r))

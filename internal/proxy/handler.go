@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/BlackDark/px-go/internal/auth"
 	"github.com/BlackDark/px-go/internal/network"
@@ -41,6 +42,38 @@ func (c *connBodyCloser) Close() error {
 		_ = c.conn.Close()
 	}
 	return err
+}
+
+// bufferedConn preserves any bytes already read into a *bufio.Reader before
+// handing a net.Conn off to Relay.
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) {
+	return c.r.Read(p)
+}
+
+func (c *bufferedConn) CloseWrite() error {
+	if cw, ok := c.Conn.(closeWriter); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
+func wrapBufferedConn(conn net.Conn, r *bufio.Reader) net.Conn {
+	if r != nil && r.Buffered() > 0 {
+		return &bufferedConn{Conn: conn, r: r}
+	}
+	return conn
+}
+
+func handshakeDeadline(ctx context.Context, fallback time.Duration) time.Time {
+	if d, ok := ctx.Deadline(); ok {
+		return d
+	}
+	return time.Now().Add(fallback)
 }
 
 func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +149,8 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	var upstream net.Conn
 	if route.Direct {
 		s.logger.Debug("CONNECT direct", "host", targetHostPort(r))
-		upstream, err = net.DialTimeout("tcp", targetHostPort(r), s.cfg.Settings.SockTimeout)
+		dialer := &net.Dialer{Timeout: s.cfg.Settings.SockTimeout}
+		upstream, err = dialer.DialContext(ctx, "tcp", targetHostPort(r))
 	} else {
 		s.logger.Debug("CONNECT via proxy", "host", targetHostPort(r), "proxies", route.Proxies)
 		for _, proxyAddr := range route.Proxies {
@@ -142,12 +176,20 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		_ = upstream.Close()
 		return
 	}
-	_, _ = clientRW.WriteString("HTTP/1.1 200 Connection established\r\n\r\n")
-	_ = clientRW.Flush()
+	if _, err := clientRW.WriteString("HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
+		_ = clientConn.Close()
+		_ = upstream.Close()
+		return
+	}
+	if err := clientRW.Flush(); err != nil {
+		_ = clientConn.Close()
+		_ = upstream.Close()
+		return
+	}
 	// Release semaphore before relay — tunnel setup is done, the relay is just
 	// bidirectional I/O copying and must not hold a concurrency slot.
 	releaseSem()
-	Relay(clientConn, upstream, s.cfg.Settings.Idle)
+	Relay(wrapBufferedConn(clientConn, clientRW.Reader), upstream, s.cfg.Settings.Idle)
 }
 
 func (s *Server) resolveRoute(ctx context.Context, r *http.Request) (route, error) {
@@ -223,6 +265,8 @@ func (s *Server) roundTripDirect(ctx context.Context, r *http.Request, body []by
 }
 
 func (s *Server) roundTripProxy(ctx context.Context, r *http.Request, body []byte, proxyAddr string) (*http.Response, error) {
+	normalizedProxy := normalizeProxyAddr(proxyAddr)
+	dialer := &net.Dialer{Timeout: s.cfg.Settings.SockTimeout}
 	var conn net.Conn
 	// An upstream proxy may close the socket with its 407 challenge (its own
 	// Connection: close, an HTTP/1.0-style reply, a one-request-per-connection
@@ -245,11 +289,12 @@ func (s *Server) roundTripProxy(ctx context.Context, r *http.Request, body []byt
 	for attempt := range 4 {
 		if conn == nil {
 			var err error
-			if conn, err = net.DialTimeout("tcp", normalizeProxyAddr(proxyAddr), s.cfg.Settings.SockTimeout); err != nil {
+			if conn, err = dialer.DialContext(ctx, "tcp", normalizedProxy); err != nil {
 				return nil, err
 			}
 			reader = bufio.NewReader(conn)
 		}
+		_ = conn.SetDeadline(handshakeDeadline(ctx, s.cfg.Settings.SockTimeout))
 		req := cloneForWrite(r, body, authHeader, strings.EqualFold(s.cfg.Proxy.Auth, "NONE"))
 		if s.cfg.Proxy.UserAgent != "" {
 			req.Header.Set("User-Agent", s.cfg.Proxy.UserAgent)
@@ -265,30 +310,39 @@ func (s *Server) roundTripProxy(ctx context.Context, r *http.Request, body []byt
 		}
 		s.logger.Debug("upstream HTTP proxy response", "status", resp.StatusCode, "attempt", attempt, "proxy", proxyAddr)
 		if resp.StatusCode != http.StatusProxyAuthRequired || strings.EqualFold(s.cfg.Proxy.Auth, "NONE") {
-			resp.Body = &connBodyCloser{ReadCloser: resp.Body, conn: conn}
+			_ = conn.SetDeadline(time.Time{})
+			ownedConn := conn
+			conn = nil
+			resp.Body = &connBodyCloser{ReadCloser: resp.Body, conn: ownedConn}
 			return resp, nil
 		}
 		challenges := resp.Header.Values("Proxy-Authenticate")
 		if session == nil {
 			scheme, challenge, ok := auth.ChooseScheme(s.cfg.Proxy.Auth, challenges)
 			if !ok {
-				resp.Body = &connBodyCloser{ReadCloser: resp.Body, conn: conn}
+				_ = conn.SetDeadline(time.Time{})
+				ownedConn := conn
+				conn = nil
+				resp.Body = &connBodyCloser{ReadCloser: resp.Body, conn: ownedConn}
 				return resp, nil
 			}
-			s.logger.Debug("upstream HTTP auth", "scheme", scheme, "proxy", proxyAddr, "target", normalizeProxyAddr(proxyAddr))
-			session, err = s.upstream.NewSession(scheme, proxyAddr)
+			s.logger.Debug("upstream HTTP auth", "scheme", scheme, "proxy", proxyAddr, "target", normalizedProxy)
+			session, err = s.upstream.NewSession(scheme, normalizedProxy)
 			if err != nil {
+				_ = resp.Body.Close()
 				closeConn()
 				return nil, err
 			}
 			authHeader, _, err = session.Token(ctx, r, challenge)
 			if err != nil {
+				_ = resp.Body.Close()
 				closeConn()
 				return nil, err
 			}
 		} else {
 			authHeader, _, err = session.Token(ctx, r, challengeForScheme(challenges, session.Scheme()))
 			if err != nil {
+				_ = resp.Body.Close()
 				closeConn()
 				return nil, err
 			}
@@ -305,11 +359,17 @@ func (s *Server) roundTripProxy(ctx context.Context, r *http.Request, body []byt
 }
 
 func (s *Server) connectViaProxy(ctx context.Context, r *http.Request, proxyAddr string) (net.Conn, error) {
-	conn, err := net.DialTimeout("tcp", normalizeProxyAddr(proxyAddr), s.cfg.Settings.SockTimeout)
-	if err != nil {
-		return nil, err
+	normalizedProxy := normalizeProxyAddr(proxyAddr)
+	dialer := &net.Dialer{Timeout: s.cfg.Settings.SockTimeout}
+	var conn net.Conn
+	var reader *bufio.Reader
+	closeConn := func() {
+		if conn != nil {
+			_ = conn.Close()
+			conn = nil
+		}
 	}
-	reader := bufio.NewReader(conn)
+	defer closeConn()
 	var session auth.Session
 	defer func() {
 		if session != nil {
@@ -318,50 +378,74 @@ func (s *Server) connectViaProxy(ctx context.Context, r *http.Request, proxyAddr
 	}()
 	var authHeader string
 	for attempt := range 4 {
+		if conn == nil {
+			var err error
+			if conn, err = dialer.DialContext(ctx, "tcp", normalizedProxy); err != nil {
+				return nil, err
+			}
+			reader = bufio.NewReader(conn)
+		}
+		_ = conn.SetDeadline(handshakeDeadline(ctx, s.cfg.Settings.SockTimeout))
 		if err := writeConnectRequest(conn, r, authHeader, strings.EqualFold(s.cfg.Proxy.Auth, "NONE")); err != nil {
-			_ = conn.Close()
+			closeConn()
 			return nil, err
 		}
 		resp, err := http.ReadResponse(reader, r)
 		if err != nil {
-			_ = conn.Close()
+			closeConn()
 			return nil, err
 		}
 		s.logger.Debug("CONNECT proxy response", "status", resp.StatusCode, "attempt", attempt, "proxy", proxyAddr)
 		if resp.StatusCode == http.StatusOK {
-			return conn, nil
+			_ = resp.Body.Close()
+			_ = conn.SetDeadline(time.Time{})
+			ownedConn := conn
+			conn = nil
+			return wrapBufferedConn(ownedConn, reader), nil
 		}
 		if resp.StatusCode != http.StatusProxyAuthRequired || strings.EqualFold(s.cfg.Proxy.Auth, "NONE") {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
-			_ = conn.Close()
+			closeConn()
 			return nil, fmt.Errorf("proxy connect failed: %s", resp.Status)
 		}
 		challenges := resp.Header.Values("Proxy-Authenticate")
 		if session == nil {
 			scheme, challenge, ok := auth.ChooseScheme(s.cfg.Proxy.Auth, challenges)
 			if !ok {
+				_ = resp.Body.Close()
+				closeConn()
 				return nil, errors.New("no compatible upstream auth scheme")
 			}
-			s.logger.Debug("upstream CONNECT auth", "scheme", scheme, "proxy", proxyAddr, "target", normalizeProxyAddr(proxyAddr))
-			session, err = s.upstream.NewSession(scheme, proxyAddr)
+			s.logger.Debug("upstream CONNECT auth", "scheme", scheme, "proxy", proxyAddr, "target", normalizedProxy)
+			session, err = s.upstream.NewSession(scheme, normalizedProxy)
 			if err != nil {
+				_ = resp.Body.Close()
+				closeConn()
 				return nil, err
 			}
 			authHeader, _, err = session.Token(ctx, r, challenge)
 			if err != nil {
+				_ = resp.Body.Close()
+				closeConn()
 				return nil, err
 			}
 		} else {
 			authHeader, _, err = session.Token(ctx, r, challengeForScheme(challenges, session.Scheme()))
 			if err != nil {
+				_ = resp.Body.Close()
+				closeConn()
 				return nil, err
 			}
 		}
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
+		if resp.Close {
+			s.logger.Debug("upstream proxy closed connection after CONNECT challenge", "proxy", proxyAddr)
+			closeConn()
+		}
 	}
-	_ = conn.Close()
+	closeConn()
 	return nil, errors.New("proxy connect authentication failed")
 }
 
@@ -472,10 +556,11 @@ func writeConnectRequest(conn net.Conn, r *http.Request, authHeader string, pres
 	target := targetHostPort(r)
 	fmt.Fprintf(builder, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", target, target)
 	for key, values := range r.Header {
-		if hopHeader(key) {
-			continue
-		}
-		if strings.EqualFold(key, "Proxy-Authorization") && (!preserveClientProxyAuth || authHeader != "") {
+		if strings.EqualFold(key, "Proxy-Authorization") {
+			if !preserveClientProxyAuth || authHeader != "" {
+				continue
+			}
+		} else if hopHeader(key) {
 			continue
 		}
 		for _, value := range values {
