@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.3](https://github.com/BlackDark/px-go/compare/v0.4.2...v0.4.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **auth:** fix Kerberos proxy SPN, Digest quoted params, and Windows SSPI UTF-16 lengths ([00c9f91](https://github.com/BlackDark/px-go/commit/00c9f91d85caaf73ce0fdb60d6d883d62daff02c))
+* **clientauth:** enforce configured auth methods and fix Digest verification ([84aad98](https://github.com/BlackDark/px-go/commit/84aad98cb43b256ab190239e9c2552fa19b00b1d))
+* **deps:** update module github.com/zalando/go-keyring to v0.2.9 ([#79](https://github.com/BlackDark/px-go/issues/79)) ([3473111](https://github.com/BlackDark/px-go/commit/3473111111bf2621c49fef34a275837a89f6460c))
+* **deps:** update module golang.org/x/term to v0.49.0 ([#73](https://github.com/BlackDark/px-go/issues/73)) ([3e1e6c5](https://github.com/BlackDark/px-go/commit/3e1e6c5e83249eb73827b56fa0b1ad85069b59f6))
+* **network:** avoid IPv6 panics, support hyphenated hosts, and skip DNS without IP rules ([4089449](https://github.com/BlackDark/px-go/commit/4089449dfc495921c7223d6f0111f2cd7559427d))
+* **proxy:** fix upstream body truncation, CONNECT leaks/timeouts, and control path hijacking ([f8b6103](https://github.com/BlackDark/px-go/commit/f8b61033aa43615bacace18d6f54cbde2b39de98))
+
+
+### Documentation
+
+* add SECURITY.md, CONTRIBUTING.md, and align AGENTS.md and README ([de5c1a5](https://github.com/BlackDark/px-go/commit/de5c1a55d022c77521fbd31d96620f14c28a241d))
+
 ## [0.4.2](https://github.com/BlackDark/px-go/compare/v0.4.1...v0.4.2) (2026-11-15)
 
 
