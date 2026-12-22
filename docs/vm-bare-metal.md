@@ -197,7 +197,7 @@ sudo systemctl enable --now px-go@billing px-go@reporting
 server = corp-proxy.example.com:8080
 auth = NONE
 gateway = 1
-allow = 127.0.0.1,172.16.0.0/12
+allow = 127.0.0.1,::1,172.16.0.0/12
 port = 3128
 noproxy = localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,.local
 
