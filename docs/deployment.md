@@ -109,5 +109,5 @@ Shared or gateway deployments carry real risk (open relay, credential exposure, 
 |---|---|
 | [Authentication](authentication.md) | Upstream SSPI, NTLM, Kerberos, client auth, K8s secrets |
 | [Security](security.md) | Open-proxy risk, credentials, TLS |
-| [README](../README.md) | Quick start, build, flags |
+| [README](../README.md) | Quick start, flags |
 | [AGENTS.md](../AGENTS.md) | Architecture and CI for contributors |

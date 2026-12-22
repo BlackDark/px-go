@@ -44,7 +44,7 @@ Config precedence: defaults, then `px.toml` (else `px.ini`), then `.env` / `PX_*
 ```bash
 --config=path/to/px.toml  --server=proxy:8080   --pac=http://wpad/proxy.pac
 --listen=127.0.0.1       --port=3128           --gateway / --hostonly
---username=DOMAIN\\user  --auth=NTLM|NEGOTiate|...
+--username=DOMAIN\\user  --auth=NTLM|NEGOTIATE|...
 --client-auth=BASIC      --noproxy=localhost,10.0.0.0/8
 --log=4                  --log-file=/var/log/px-go/px-go.log
 --health-check           --test=http://httpbin.org/get
@@ -57,7 +57,7 @@ Environment variables use `PX_*` (for example `PX_SERVER`, `PX_PASSWORD`, `PX_LO
 ### Proxy
 
 - **HTTP and CONNECT**: direct connections, or forwarding through an upstream proxy.
-- **Upstream auth**: BASIC, DIGEST, NTLM, NEGOTIATE. Windows can use SSPI. Other systems use a username and password, and Kerberos from a ticket or a password.
+- **Upstream auth**: BASIC, DIGEST, NTLM, NEGOTIATE. Windows can use SSPI. Other systems use a username and password, also for Kerberos.
 - **Client auth**: BASIC, DIGEST, NTLM, NEGOTIATE for programs that connect to px-go.
 - **PAC, allow, noproxy**: run a PAC file, and match IPs, CIDRs, wildcards, and domains.
 
