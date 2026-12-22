@@ -290,7 +290,7 @@ Use `pxw-go.exe` / `pxw.exe` headless. SSPI: [Windows deployment](windows.md).
 | Service exits immediately (code 1) | `log=1` without writable path — set `log_file` or `log=2` + `WorkingDirectory`; see [Logging](deployment.md#logging) |
 | `connection refused` on 3128 | `systemctl status px-go`, firewall, `listen` / `gateway` / `hostonly` |
 | 407 / auth failures upstream | [Authentication](authentication.md) — credentials, `auth` type |
-| Works on host, not in container | Host bridge IP; `403` means `gateway=1` with the container subnet in `allow`; `NO_PROXY` |
+| Works on host, not in container | Host bridge IP and `NO_PROXY`. On `403`, check that `gateway=1` is set and `allow` includes the container subnet |
 | `too many open files` | `LimitNOFILE` in systemd |
 | PAC not applied | DNS reachability; or use static `--server` |
 

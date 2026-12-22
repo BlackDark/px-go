@@ -39,7 +39,7 @@ Client env (`NO_PROXY`) should mirror the same list.
 Matters when `gateway=1`. `hostonly=1` without `gateway` ignores it. **Do not use `*.*.*.*`.** Restrict to private RFC 1918 ranges at minimum:
 
 ```ini
-allow = 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+allow = 127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
 ```
 
 Tighten further when you know client subnets (e.g. `10.244.0.0/16` for pod CIDR only).
