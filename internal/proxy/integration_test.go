@@ -115,7 +115,6 @@ func TestIntegration_DirectHTTP(t *testing.T) {
 }
 
 func TestIntegration_DirectHTTPS(t *testing.T) {
-	// HTTPS backend
 	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, "secure path=%s", r.URL.Path)
@@ -242,7 +241,6 @@ func TestIntegration_ClientAllow(t *testing.T) {
 }
 
 func TestIntegration_UpstreamProxy(t *testing.T) {
-	// Backend HTTP server
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, "via-upstream path=%s", r.URL.Path)
@@ -263,7 +261,6 @@ func TestIntegration_UpstreamProxy(t *testing.T) {
 	go func() { _ = upstreamSrv.Start(upstreamCtx) }()
 	waitForPort(t, 19110)
 
-	// Main px proxy pointing to upstream
 	cfg := config.Default()
 	cfg.Proxy.Port = 19111
 	cfg.Proxy.Listen = []string{"127.0.0.1"}
@@ -279,7 +276,6 @@ func TestIntegration_UpstreamProxy(t *testing.T) {
 	go func() { _ = srv.Start(ctx) }()
 	waitForPort(t, 19111)
 
-	// Test HTTP through chain
 	proxyURL, _ := url.Parse("http://127.0.0.1:19111")
 	client := &http.Client{
 		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
@@ -300,14 +296,12 @@ func TestIntegration_UpstreamProxy(t *testing.T) {
 }
 
 func TestIntegration_UpstreamProxyCONNECT(t *testing.T) {
-	// HTTPS backend
 	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, "tunnel path=%s", r.URL.Path)
 	}))
 	defer backend.Close()
 
-	// Upstream proxy
 	upstreamCfg := config.Default()
 	upstreamCfg.Proxy.Port = 19112
 	upstreamCfg.Proxy.Listen = []string{"127.0.0.1"}
@@ -321,7 +315,6 @@ func TestIntegration_UpstreamProxyCONNECT(t *testing.T) {
 	go func() { _ = upstreamSrv.Start(upstreamCtx) }()
 	waitForPort(t, 19112)
 
-	// Main px with upstream
 	cfg := config.Default()
 	cfg.Proxy.Port = 19113
 	cfg.Proxy.Listen = []string{"127.0.0.1"}
@@ -413,7 +406,6 @@ func failOnBindError(t *testing.T, startErr <-chan error, port int) {
 }
 
 func TestIntegration_UpstreamBasicAuth(t *testing.T) {
-	// Backend
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "authed-ok")
@@ -619,7 +611,6 @@ func TestIntegration_UpstreamClosesAfterChallenge(t *testing.T) {
 }
 
 func TestIntegration_LargeBody(t *testing.T) {
-	// 1MB payload
 	payload := strings.Repeat("x", 1024*1024)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -664,14 +655,12 @@ func TestIntegration_LargeBody(t *testing.T) {
 func TestIntegration_Shutdown(t *testing.T) {
 	env := newTestEnv(t, 19107, nil)
 
-	// Verify running
 	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/health", env.pxPort))
 	if err != nil {
 		t.Fatalf("health before quit: %v", err)
 	}
 	_ = resp.Body.Close()
 
-	// Send quit
 	resp, err = http.Get(fmt.Sprintf("http://127.0.0.1:%d/PxQuit", env.pxPort))
 	if err != nil {
 		t.Fatalf("quit request failed: %v", err)
@@ -681,10 +670,8 @@ func TestIntegration_Shutdown(t *testing.T) {
 		t.Fatalf("expected 200 from quit, got %d", resp.StatusCode)
 	}
 
-	// Wait for shutdown
 	time.Sleep(1 * time.Second)
 
-	// Verify not running
 	_, err = http.Get(fmt.Sprintf("http://127.0.0.1:%d/health", env.pxPort))
 	if err == nil {
 		t.Fatal("expected connection refused after quit")

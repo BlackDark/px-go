@@ -40,7 +40,6 @@ func TestBasicAuthAndMethodEnforcement(t *testing.T) {
 	h := newTestHandler(t, "BASIC", "alice", "s3cr3t")
 	state := &State{}
 
-	// Missing credentials triggers challenge
 	req := newReq(t)
 	ok, headers, err := h.Authenticate(req, state)
 	if err != nil || ok {
@@ -50,13 +49,11 @@ func TestBasicAuthAndMethodEnforcement(t *testing.T) {
 		t.Fatalf("unexpected challenge: %v", headers)
 	}
 
-	// Wrong password fails
 	req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("alice:wrong")))
 	if ok, _, _ := h.Authenticate(req, state); ok {
 		t.Fatal("expected wrong password to fail")
 	}
 
-	// Valid credentials succeed
 	req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("alice:s3cr3t")))
 	if ok, _, err := h.Authenticate(req, state); err != nil || !ok {
 		t.Fatalf("expected valid basic auth to succeed, got ok=%v err=%v", ok, err)
@@ -83,7 +80,6 @@ func TestDigestAuthRoundTrip(t *testing.T) {
 		t.Fatalf("expected Digest challenge, got %q", challenge)
 	}
 
-	// Wrong password must fail
 	badClient := &auth.DigestSession{Credentials: auth.Credentials{Username: "alice", Password: "wrong"}}
 	badHeader, _, err := badClient.Token(context.Background(), req, challenge)
 	if err != nil {
@@ -101,7 +97,6 @@ func TestDigestAuthRoundTrip(t *testing.T) {
 	}
 	challenge = headers.Get("Proxy-Authenticate")
 
-	// Valid password succeeds
 	goodClient := &auth.DigestSession{Credentials: auth.Credentials{Username: "alice", Password: "s3cr3t"}}
 	goodHeader, _, err := goodClient.Token(context.Background(), req, challenge)
 	if err != nil {
@@ -112,7 +107,6 @@ func TestDigestAuthRoundTrip(t *testing.T) {
 		t.Fatalf("expected valid digest auth to succeed, got ok=%v err=%v", ok, err)
 	}
 
-	// Expired nonce must fail
 	expiredState := &State{DigestNonce: state.DigestNonce, DigestIssuedAt: time.Now().Add(-10 * time.Minute)}
 	if ok, _, _ := h.Authenticate(req, expiredState); ok {
 		t.Fatal("expected expired digest nonce to fail")
