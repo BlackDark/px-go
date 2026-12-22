@@ -104,7 +104,9 @@ Run px on **Windows** (not inside WSL) so upstream auth uses your **existing Win
 server = corp-proxy.example.com:8080
 auth = NEGOTIATE
 
-hostonly = 1
+; WSL2 NAT mode. Mirrored networking needs neither line.
+gateway = 1
+allow = 127.0.0.1,172.16.0.0/12
 port = 3128
 noproxy = localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,.local
 
@@ -142,7 +144,7 @@ export HTTPS_PROXY=http://${WIN_HOST}:3128
 export NO_PROXY=localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,.local
 ```
 
-Requires `hostonly=1` so px accepts connections from the WSL virtual NIC.
+WSL connects from its own virtual IP, so px needs `gateway=1` with that subnet in `allow` (`ip -4 addr show eth0` inside WSL). Narrow `172.16.0.0/12` to that subnet: your LAN may fall in the same range, and every allowed client uses your Windows login. `hostonly=1` answers `403`: it accepts only addresses assigned to Windows itself. Limit inbound port 3128 in Windows Firewall to the WSL subnet.
 
 ### 3. Verify from WSL
 
@@ -159,7 +161,8 @@ The Linux binary inside WSL **cannot** use Windows SSPI. You would need explicit
 
 | Symptom | Fix |
 |---|---|
-| `connection refused` from WSL | px not running on Windows; enable `hostonly=1` for NAT mode |
+| `connection refused` from WSL | px not running on Windows, or listening on loopback only: set `gateway=1` for NAT mode |
+| `403` from px | WSL IP not covered by `allow` |
 | Wrong host IP (VPN / custom DNS) | Try mirrored networking; or `ip route show default \| awk '{print $3}'` for Windows host |
 | 407 / auth failure upstream | Domain user logged on? Run `px-go.exe --verbose` in console |
 | Looping internal traffic | Check `NO_PROXY` includes private ranges |
