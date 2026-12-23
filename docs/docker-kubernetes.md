@@ -190,7 +190,7 @@ Add **NetworkPolicy** so only intended namespaces reach port 3128. For upstream 
 |---|---|
 | **Shared Deployment/Service** | Many pods, one px instance, easier ops |
 | **Sidecar per pod** | Pod-specific upstream config or isolation — add px container to pod spec, set `HTTP_PROXY=http://127.0.0.1:3128` in app container |
-| **DaemonSet (hostNetwork)** | Node-level proxy; run px on each node with `hostonly=1`, apps use node IP — see [VM & bare metal](vm-bare-metal.md#hostonly--docker--containers-on-the-same-host) |
+| **DaemonSet (hostNetwork)** | Node-level proxy; run px on each node with `gateway=1` and the pod and node CIDRs in `allow`, apps use node IP — see [VM & bare metal](vm-bare-metal.md#docker--containers-on-the-same-host) |
 
 For VM/bare-metal equivalents, see [VM & bare metal](vm-bare-metal.md).
 
