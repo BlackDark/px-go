@@ -4,7 +4,7 @@ Go reimplementation of [px](https://github.com/genotrance/px): a local proxy tha
 
 ## Verify
 
-`mise run check` green before every commit: gofmt, `go mod tidy -diff`, `go vet`, golangci-lint, build, race tests, govulncheck. CI runs the same task on Ubuntu, plus `go test` on macOS and Windows.
+`mise run check` green before every commit: gofmt, `go mod tidy -diff`, `go vet`, golangci-lint, build, race tests, govulncheck. CI runs the same task on Ubuntu, plus `go test` on Windows; macOS runs before a release is published and on manual CI runs.
 
 Extra checks:
 - Proxy integration tests after proxy changes: `go test -v ./internal/proxy/ -run TestIntegration`
