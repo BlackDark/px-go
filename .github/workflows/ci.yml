@@ -4,7 +4,8 @@
 # - Areas: `app` runs `mise run check` (gofmt, tidy, vet, golangci-lint, build, race tests, govulncheck); `lint` checks
 #   workflows and Renovate config. PRs run only the areas they touch (docs-only PRs run neither); main and manual
 #   runs run every area.
-# - `test-other-os` runs the tests on macOS and Windows; `build-artifacts` cross-compiles the release binaries.
+# - `test-other-os` runs the tests on Windows, and also on macOS for releases and manual runs: hosted macOS runners
+#   are sometimes unavailable for a long time. `build-artifacts` cross-compiles the release binaries.
 # - `workflow_call` lets release.yml run this gate. Pass `ref` so the run checks that tag.
 #   A non-empty `ref` runs every area, because the PR diff is then the wrong tree.
 #   Later jobs check out the commit `changes` resolved, so a moving branch cannot split the run.
@@ -13,6 +14,7 @@
 # - Caches save only when this file is the workflow that push to main started (`github.workflow == 'CI'`).
 #   A release `workflow_call` inherits that caller's push/main context, so the name gate keeps it restore-only.
 # - `check` needs `if: always()`: a skipped job reports success, so without it a failed area would leave the gate green.
+#   A job that never gets a runner does not count as failed either, so `check` asks each OS for proof that its tests passed.
 name: CI
 
 on:
@@ -44,6 +46,7 @@ jobs:
     outputs:
       app: ${{ steps.areas.outputs.app }}
       lint: ${{ steps.areas.outputs.lint }}
+      macos: ${{ inputs.ref != '' || github.event_name == 'workflow_dispatch' }}
       sha: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,9 +123,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'true' && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    outputs:
+      macos: ${{ steps.passed.outputs.macOS }}
+      windows: ${{ steps.passed.outputs.Windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -151,6 +157,9 @@ jobs:
       - name: Test
         if: runner.os == 'Windows'
         run: go test ./...
+      - id: passed
+        shell: bash
+        run: echo "$RUNNER_OS=true" >> "$GITHUB_OUTPUT"
       - if: github.workflow == 'CI' && github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -258,4 +267,10 @@ jobs:
     timeout-minutes: 2
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - name: Require passed Windows tests
+        if: needs.changes.outputs.app == 'true' && needs.test-other-os.outputs.windows != 'true'
+        run: exit 1
+      - name: Require passed macOS tests
+        if: needs.changes.outputs.macos == 'true' && needs.test-other-os.outputs.macos != 'true'
         run: exit 1
