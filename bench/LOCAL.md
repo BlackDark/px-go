@@ -28,7 +28,7 @@ git checkout main
 ./bench/local.sh | tee /tmp/pac-bench-main.txt
 
 # terminal 2 — PR branch
-git checkout perf/pac-concurrency
+git checkout <branch>
 ./bench/local.sh | tee /tmp/pac-bench-new.txt
 
 # needs: go install golang.org/x/perf/cmd/benchstat@latest
@@ -39,9 +39,9 @@ benchstat /tmp/pac-bench-main.txt /tmp/pac-bench-new.txt
 
 | Benchmark | Meaning |
 |-----------|---------|
-| `FindProxyCacheHit` / `…Parallel` | Cache path (should be ~flat across branches) |
-| `FindProxyCacheMiss` / `…Parallel` | goja pool vs single-mutex (NEW should win on Parallel) |
-| `FindProxyDuringReload` | Soft-reload must not serialize (NEW much better if OLD blocked) |
+| `FindProxyCacheHit` / `…Parallel` | Cache path |
+| `FindProxyCacheMiss` / `…Parallel` | goja pool contention |
+| `FindProxyDuringReload` | Soft reload must not serialize evaluations |
 | `PACProxyE2EHit(Parallel)` | Full proxy + PAC DIRECT + local backend |
 | `PACProxyE2EMissParallel` | E2E with unique URLs (PAC cache miss) |
 
@@ -49,4 +49,7 @@ benchstat /tmp/pac-bench-main.txt /tmp/pac-bench-new.txt
 
 - No corporate proxy / WSL required.
 - Noise: close other heavy processes; use `-count=10` + `benchstat` for confidence.
-- For real Windows+PAC field data, see `bench/AGENT_EXECUTION.md` + `bench/run.sh`.
+
+## A/B against a Windows host (from WSL)
+
+`bench/run.sh` compares two running px instances: the live one (`MAIN_PORT`, default 3128) and a candidate (`NEW_PORT`, default 3129) started with a copy of the live config, see [`px-bench.ini.example`](px-bench.ini.example). Never stop the live instance: WSL would lose internet access. Options: `./bench/run.sh --help`. Results land in `bench/results/`.

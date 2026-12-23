@@ -12,8 +12,8 @@ Client app  ──►  px-go (client auth?)  ──►  corporate proxy (upstrea
 
 | Layer | Config keys | When it applies |
 |---|---|---|
-| **Upstream** | `username`, `password` / `PX_PASSWORD`, `auth`, `kerberos` | Corporate proxy requires login |
-| **Client** | `client_auth`, `client_username`, `client_password` / `PX_CLIENT_PASSWORD` | Other hosts/containers connect to px (`gateway`, `hostonly`) |
+| **Upstream** | `username`, `auth`, `kerberos`; password via `PX_PASSWORD` or keyring (`--password`) | Corporate proxy requires login |
+| **Client** | `client_auth`, `client_username`; password via `PX_CLIENT_PASSWORD` or keyring (`--client-password`) | Other hosts/containers connect to px (`gateway`, `hostonly`) |
 
 If px binds `127.0.0.1` only and only local apps connect, leave `client_auth = NONE` (default).
 

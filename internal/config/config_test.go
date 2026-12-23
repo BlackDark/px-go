@@ -151,7 +151,6 @@ func TestSaveTOML(t *testing.T) {
 	if err := cfg.Save(path); err != nil {
 		t.Fatal(err)
 	}
-	// Reload and verify round-trip.
 	loaded, err := Load([]string{"--config=" + path})
 	if err != nil {
 		t.Fatal(err)
