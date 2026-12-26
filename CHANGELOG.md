@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.4](https://github.com/BlackDark/px-go/compare/v0.4.3...v0.4.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **cli:** fail --install and --uninstall outside Windows ([#83](https://github.com/BlackDark/px-go/issues/83)) ([072b7cc](https://github.com/BlackDark/px-go/commit/072b7cc09a6cd5ed5769e3c43be9dde7e9fad4b1))
+
+
+### Documentation
+
+* fix auth claims, drop one-off perf reports, trim test comments ([#82](https://github.com/BlackDark/px-go/issues/82)) ([5a5f6be](https://github.com/BlackDark/px-go/commit/5a5f6be8de6cc9e37e0e9a51584fca6ad2680918))
+* use gateway and allow for Docker bridge and WSL2 NAT clients ([#84](https://github.com/BlackDark/px-go/issues/84)) ([39586fc](https://github.com/BlackDark/px-go/commit/39586fc9207d1dc9caeccbbe42af0e50bc3b9612))
+
 ## [0.4.3](https://github.com/BlackDark/px-go/compare/v0.4.2...v0.4.3) (2026-12-20)
 
 
